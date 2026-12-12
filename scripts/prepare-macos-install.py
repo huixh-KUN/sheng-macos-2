@@ -9,6 +9,9 @@ import sys
 import tomllib
 
 DEVICE = Path(__file__).resolve().parents[1]
+MACOS_ADMIN_SHORT_NAME = 'unixnu'
+MACOS_ADMIN_DISPLAY_NAME = 'UnixNU'
+MACOS_ADMIN_PASSWORD_ENV = 'UNIXNU_LAB_PASSWORD'
 ROOT = (DEVICE / tomllib.loads((DEVICE / 'board.toml').read_text())['package']['unixnu']).resolve()
 sys.path.insert(0, str(ROOT / 'scripts'))
 from unixnu.cli import parser as cli_parser, prepare
@@ -20,6 +23,7 @@ from unixnu.userdata import disk_blocks, image_size
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--reuse-policies', action='store_true', help='use the selected profile\'s signed root headers and public key')
+    parser.add_argument('--refresh-account-seed', action='store_true', help='discard the cached Data seed and create a fresh UnixNU account')
     args = parser.parse_args()
     subprocess.run([sys.executable, str(DEVICE / 'scripts/extract-files.py'),
                     '--device', str(DEVICE)], check=True)
@@ -34,15 +38,20 @@ def main():
     seed = Path(ctx.args.data_ramdisk).expanduser().resolve() if ctx.args.data_ramdisk else runtime / 'data.dbr'
     if ctx.args.data_ramdisk and not seed.is_file():
         raise SystemExit(f'Preserved Data seed not found: {seed}')
+    if args.refresh_account_seed:
+        if ctx.args.data_ramdisk:
+            raise SystemExit('--refresh-account-seed cannot be combined with --data-ramdisk')
+        seed.unlink(missing_ok=True)
     if not seed.exists():
-        password = os.environ.get('UNIXNU_LAB_PASSWORD', '')
+        password = os.environ.get(MACOS_ADMIN_PASSWORD_ENV, '')
         if not password or '\0' in password:
-            raise SystemExit('Set UNIXNU_LAB_PASSWORD to create the macOS administrator account')
+            raise SystemExit(f'Set {MACOS_ADMIN_PASSWORD_ENV} to create the macOS administrator account')
         subprocess.run(['sudo', sys.executable, str(ROOT / 'scripts/make-macos-data-seed.py'),
                         str(source.disk_image('OS')), str(seed), '--gib',
                         str(ctx.board['payload']['runtime']['data_gib']), '--skip-setup',
                         '--user-stdin', '--auto-login'],
-                       input=json.dumps({'name': 'unixnu', 'password': password}).encode(), check=True)
+                       input=json.dumps({'name': MACOS_ADMIN_SHORT_NAME, 'real_name': MACOS_ADMIN_DISPLAY_NAME,
+                                         'password': password}).encode(), check=True)
         subprocess.run(['sudo', 'chown', str(os.getuid()), str(seed)], check=True)
     policies = ctx.device / 'scripts/policies' / ctx.work.parent.name
     if args.reuse_policies:

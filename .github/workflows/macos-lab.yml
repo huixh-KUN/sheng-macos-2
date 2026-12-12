@@ -159,7 +159,7 @@ jobs:
           ./unixnu defconfig sheng_macos_defconfig -D ../device --os macos-27
           ./unixnu fetch --os macos-27
           if [ '${{ inputs.root_storage }}' = true ]; then
-            python3 ../device/scripts/prepare-macos-install.py
+            python3 ../device/scripts/prepare-macos-install.py --refresh-account-seed
           else
             python3 ../device/scripts/prepare-macos-install.py --reuse-policies
           fi
@@ -210,7 +210,7 @@ jobs:
           name: sheng-macos-27
           path: artifacts/
           compression-level: 0
-          retention-days: 1
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
