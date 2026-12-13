@@ -73,6 +73,14 @@ extern "C" {
 #include "NativeAdrenoPwrup.h"
 #include "NativeAdrenoA740HwInit.h"
 #include "NativeGpuPerfCounters.h"
+
+// The static arm64e kernel link does not preserve unresolved weak imports.
+// Provide board-level weak defaults for optional hooks used by GopFramebuffer;
+// a board or GPU implementation may replace them with strong definitions.
+extern "C" __attribute__((weak)) bool native_adreno_ring_done_lockfree(uint32_t[2],uint32_t *) { return false; }
+extern "C" __attribute__((weak)) void sheng_display_standby_notify(bool) {}
+extern "C" __attribute__((weak)) void sheng_display_standby_wait_awake(void) {}
+extern "C" __attribute__((weak)) void sheng_gpu_note_display_wait(void) {}
 extern "C" bool native_adreno_preempt_stats(uint32_t *) __attribute__((weak_import));
 #include "AdrenoPM4.h"
 // Weak: an image that does not link NativeAdreno reports "nolink" instead of failing to link.
