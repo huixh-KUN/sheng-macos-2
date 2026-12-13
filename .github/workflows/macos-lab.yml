@@ -6,7 +6,7 @@ on:
       core_ref:
         description: UniXNU core branch or commit
         type: string
-        default: 4cafa3e5631ffdd122e85325000ed9372de014d0
+        default: 2fc278acd85d2178862747f19ee3fd3033047cb1
       root_storage:
         description: Build the userdata root image
         type: boolean
@@ -14,7 +14,7 @@ on:
       data_seed_cache_run:
         description: Run whose build cache contains the installed Data seed
         type: string
-        default: '49024009660'
+        default: '49125877553'
       data_seed_sha256:
         description: Expected SHA-256 of the installed Data seed
         type: string
