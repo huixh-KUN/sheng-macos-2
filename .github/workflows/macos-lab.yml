@@ -6,11 +6,19 @@ on:
       core_ref:
         description: UniXNU core branch or commit
         type: string
-        default: main
+        default: 4cafa3e5631ffdd122e85325000ed9372de014d0
       root_storage:
         description: Build the userdata root image
         type: boolean
         default: true
+      data_seed_cache_run:
+        description: Run whose build cache contains the installed Data seed
+        type: string
+        default: '49024009660'
+      data_seed_sha256:
+        description: Expected SHA-256 of the installed Data seed
+        type: string
+        default: '6a131427d8c633fcbb898875b669070cad71ae267a10e046598bb42912b6476c'
       export_build_inputs:
         description: Export cached XNU objects and the SDK for a local build
         type: boolean
@@ -72,7 +80,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           key: sheng-macos27-build-v2-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: sheng-macos27-build-v2-${{ runner.os }}-
+          restore-keys: sheng-macos27-build-v2-${{ runner.os }}-${{ inputs.data_seed_cache_run }}
           path: |
             UniXNU/out/feeds
             UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos/tree/.cache/gpu-reference
@@ -154,6 +162,9 @@ jobs:
           echo "freebsd $ref -> $head"
           python3 -c "import json;p='$lock';d=json.load(open(p));print('was',d['freebsd']['commit']);d['freebsd']['commit']='$head';open(p,'w').write(json.dumps(d,indent=2)+chr(10))"
       - name: Prepare installation
+        env:
+          DATA_SEED_CACHE_RUN: ${{ inputs.data_seed_cache_run }}
+          DATA_SEED_SHA256: ${{ inputs.data_seed_sha256 }}
         working-directory: UniXNU
         run: |
           ./unixnu defconfig sheng_macos_defconfig -D ../device --os macos-27
@@ -161,6 +172,11 @@ jobs:
           if [ '${{ inputs.root_storage }}' = true ]; then
             python3 ../device/scripts/prepare-macos-install.py --refresh-account-seed
           else
+            seed='out/sheng/macos-27.3-26C5035r/sheng_macos/runtime/data.dbr'
+            test -n "$DATA_SEED_CACHE_RUN" || { echo 'Set data_seed_cache_run to the cache containing the installed Data seed.' >&2; exit 1; }
+            test -n "$DATA_SEED_SHA256" || { echo 'Set data_seed_sha256 for the installed Data seed.' >&2; exit 1; }
+            test -s "$seed" || { echo "Preserved Data seed missing: $seed" >&2; exit 1; }
+            printf '%s  %s\n' "$DATA_SEED_SHA256" "$seed" | shasum -a 256 -c -
             python3 ../device/scripts/prepare-macos-install.py --reuse-policies
           fi
       - name: Build images
