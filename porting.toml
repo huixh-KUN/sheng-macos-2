@@ -22,6 +22,13 @@ next_action = ["Compare the effective status output whenever a profile, source o
 [[area.evidence]]
 kind = "host"
 reference = ".github/workflows/macos-lab.yml"
+revision = "79db4693d3a0c0877fcdc6be0903f58e0b38a09d"
+command = "clang -target arm64-apple-macos11 with CCC_OVERRIDE_OPTIONS containing -fmacro-prefix-map, followed by ld64.lld and report-kernel-text.py"
+result = "Public CI measured 246 checkout prefixes in native __cstring. A native ARM64 Mach-O fixture confirms Clang drops the absolute prefix from __FILE__ strings. Full kernel prelink is pending. Not run on hardware."
+
+[[area.evidence]]
+kind = "host"
+reference = ".github/workflows/macos-lab.yml"
 revision = "21c25485ccf8d82a899da58f237b81e9d9c572c9"
 command = "actionlint -ignore 'label \"macos-26\" is unknown' .github/workflows/macos-lab.yml"
 result = "The workflow passes actionlint with the macos-26 label verified by an existing Actions run. The size reporter matches the segment-slack tool on archived filesets and a native ARM64 Mach-O fixture. Not run on hardware."
