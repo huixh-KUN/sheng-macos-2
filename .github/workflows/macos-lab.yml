@@ -91,6 +91,8 @@ jobs:
         id: kernel_build
         working-directory: workspace/UniXNU
         run: |
+          # Keep __FILE__ diagnostics relative instead of embedding the Actions checkout prefix.
+          export CCC_OVERRIDE_OPTIONS="# +-fmacro-prefix-map=$GITHUB_WORKSPACE=."
           ./unixnu defconfig sheng_macos_defconfig -D ../UniXNU-sheng --os macos-27
           ./unixnu build kernel -D ../UniXNU-sheng --os macos-27
       - name: Record native kernel TEXT layout
