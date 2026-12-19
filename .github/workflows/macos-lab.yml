@@ -45,6 +45,12 @@ jobs:
         run: |
           python3 scripts/extract-files.py --section Keyboard
           python3 scripts/extract-files.py --section Keyboard --check
+      - name: Prepare locked Wi-Fi sources
+        working-directory: workspace/UniXNU-sheng/drivers/Ath12kWifi
+        run: |
+          python3 "$GITHUB_WORKSPACE/.github/scripts/prepare-ath12k-sources.py"
+          bash tools/fetch-sources.sh
+          bash tools/fetch-sources.sh --check
       - name: Build and hash kernel
         working-directory: workspace/UniXNU
         run: |
