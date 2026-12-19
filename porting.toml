@@ -23,6 +23,7 @@ next_action = ["Compare the effective status output whenever a profile, source o
 kind = "host"
 reference = ".github/workflows/macos-lab.yml"
 revision = "21c25485ccf8d82a899da58f237b81e9d9c572c9"
+command = "actionlint -ignore 'label \"macos-26\" is unknown' .github/workflows/macos-lab.yml"
 result = "The workflow passes actionlint with the macos-26 label verified by an existing Actions run. The size reporter matches the segment-slack tool on archived filesets and a native ARM64 Mach-O fixture. Not run on hardware."
 
 [[area.evidence]]
