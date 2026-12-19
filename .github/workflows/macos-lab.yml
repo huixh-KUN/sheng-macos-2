@@ -1,7 +1,17 @@
-name: sheng macOS lab
+name: sheng encrypted kernel
 
 on:
   workflow_dispatch:
+    inputs:
+      diagnostics_only:
+        description: Collect build metadata without exporting the kernel
+        required: true
+        default: true
+        type: boolean
+      age_recipient:
+        description: Public age recipient required for encrypted export
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -34,7 +44,7 @@ jobs:
           persist-credentials: false
       - name: Install build tools
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw
+          brew install age dtc llvm lld cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw
           {
             echo "$HOME/.cargo/bin"
             echo "$(brew --prefix llvm)/bin"
@@ -44,6 +54,16 @@ jobs:
           rustup toolchain install 1.98.0 --profile minimal --component rust-src
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+      - name: Verify age recipient
+        if: ${{ !inputs.diagnostics_only }}
+        env:
+          AGE_RECIPIENT: ${{ inputs.age_recipient }}
+        run: |
+          if [[ ! "$AGE_RECIPIENT" =~ ^age1(pq1)?[023456789acdefghjklmnpqrstuvwxyz]+$ ]]; then
+            echo "Expected an age public recipient beginning with age1" >&2
+            exit 1
+          fi
+          age --encrypt --recipient "$AGE_RECIPIENT" /dev/null > /dev/null
       - name: Restore and verify locked repositories
         working-directory: workspace
         run: |
@@ -67,27 +87,77 @@ jobs:
           python3 QcaBluetooth/tools/prepare-linux.py
           python3 QcomIris/tools/fetch-sources.py
           python3 QcomIris/tools/fetch-sources.py --offline
-      - name: Build and record kernel metadata
+      - name: Build kernel
+        id: kernel_build
         working-directory: workspace/UniXNU
         run: |
           ./unixnu defconfig sheng_macos_defconfig -D ../UniXNU-sheng --os macos-27
           ./unixnu build kernel -D ../UniXNU-sheng --os macos-27
+      - name: Record native kernel TEXT layout
+        if: ${{ !cancelled() && (steps.kernel_build.outcome == 'success' || steps.kernel_build.outcome == 'failure') }}
+        working-directory: workspace
+        run: |
+          mkdir -p kernel-diagnostics
+          cp manifest/repos-sync.json kernel-diagnostics/
+          {
+            xcodebuild -version
+            xcrun --sdk iphoneos --show-sdk-version
+            xcrun clang --version
+            if ! xcrun ld -version_details; then
+              echo "Linker version details unavailable"
+            fi
+          } > kernel-diagnostics/toolchain.txt 2>&1
+          target=UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos
+          native="$target/tree/build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/mach.development.bcm2837.unstripped.noctf"
+          if [[ -s "$native" ]]; then
+            python3 -B "$GITHUB_WORKSPACE/ci/.github/scripts/report-kernel-text.py" \
+              --prelink-kit UniXNU/kits/XnuPrelink --prelink-log "$target/logs/prelink.log" \
+              --build-prefix "$GITHUB_WORKSPACE" "$native" | tee kernel-diagnostics/text.json
+          else
+            echo "Build did not leave a native kernel to measure." | tee kernel-diagnostics/status.txt
+          fi
+      - name: Upload kernel diagnostics
+        if: ${{ !cancelled() && (steps.kernel_build.outcome == 'success' || steps.kernel_build.outcome == 'failure') }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sheng-cd88dp6-16k-kernel-diagnostics
+          path: workspace/kernel-diagnostics/
+          retention-days: 1
+          if-no-files-found: error
+      - name: Encrypt kernel for the requested recipient
+        if: ${{ success() && !inputs.diagnostics_only }}
+        working-directory: workspace/UniXNU
+        env:
+          AGE_RECIPIENT: ${{ inputs.age_recipient }}
+        run: |
           kernel=out/sheng/macos-27.3-26C5035r/sheng_macos/kernel/kernel.macho
           test -s "$kernel"
           cd ..
           python3 scripts/sync-workspace.py --verify
           kernel="UniXNU/$kernel"
-          mkdir -p build-report
-          cp manifest/repos-sync.json build-report/
+          mkdir -p encrypted-artifact
+          cp manifest/repos-sync.json encrypted-artifact/
+          age --encrypt --recipient "$AGE_RECIPIENT" \
+            --output encrypted-artifact/kernel.macho.age "$kernel"
+          test -s encrypted-artifact/kernel.macho.age
           {
+            printf 'workflow_base=e12b29779441a718b2bcdd4bcd8e205cc9278ca6\n'
             printf 'ci_commit=%s\n' "$GITHUB_SHA"
             stat -f 'size_bytes=%z' "$kernel"
-            shasum -a 256 "$kernel"
             file "$kernel"
-          } | tee build-report/kernel.txt >> "$GITHUB_STEP_SUMMARY"
-      - name: Publish build report
+          } | tee encrypted-artifact/kernel-report.txt >> "$GITHUB_STEP_SUMMARY"
+          shasum -a 256 "$kernel" | sed 's/  .*/  kernel.macho/' > encrypted-artifact/SHA256SUMS.txt
+          (cd encrypted-artifact && shasum -a 256 kernel.macho.age) >> encrypted-artifact/SHA256SUMS.txt
+      - name: Upload encrypted kernel and report
+        if: ${{ success() && !inputs.diagnostics_only }}
         uses: actions/upload-artifact@v4
         with:
-          name: sheng-cd88dp6-16k-build-report
-          path: workspace/build-report/
+          name: sheng-cd88dp6-16k-kernel-encrypted
+          path: |
+            workspace/encrypted-artifact/kernel.macho.age
+            workspace/encrypted-artifact/kernel-report.txt
+            workspace/encrypted-artifact/SHA256SUMS.txt
+            workspace/encrypted-artifact/repos-sync.json
+          retention-days: 1
+          compression-level: 0
           if-no-files-found: error
