@@ -38,6 +38,13 @@ kind = "source"
 reference = "board.toml"
 result = "Implementation and configuration described in this section"
 
+[[area.evidence]]
+kind = "host"
+reference = ".github/scripts/split-payload.py"
+revision = "c18159006c90e82817e34be7237af8faa1a39928"
+command = "actionlint .github/workflows/macos-lab.yml with the hosted macos-26 label exception, and a WSL Python harness invoking split-payload.py assemble with the archived installation and fixture addon and trust bytes"
+result = "The workflow passes static lint. WSL verified the original ZIP seed, the three signed root policies and authenticated tables, and rejected the previously unbound kernel and altered addon. The pinned DTS compiled and ADT plus five other payload files passed FAT readback on a 200 MiB fixture payload. The macOS addon build and device boot are pending."
+
 
 [[area.evidence]]
 kind = "source"
