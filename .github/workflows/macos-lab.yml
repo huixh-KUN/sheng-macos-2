@@ -8,6 +8,11 @@ on:
         required: true
         default: true
         type: boolean
+      split_payload:
+        description: Build a bound kernel and graphics addon without the Data seed
+        required: true
+        default: false
+        type: boolean
       age_recipient:
         description: Public age recipient required for encrypted export
         required: false
@@ -29,6 +34,11 @@ jobs:
       UNIXNU_IPSW_JOBS: 16
       GIT_TERMINAL_PROMPT: 0
     steps:
+      - name: Check split build mode
+        if: ${{ inputs.split_payload && (inputs.diagnostics_only || inputs.age_recipient != '') }}
+        run: |
+          echo "Select diagnostics_only=false and use the split age recipient Secret." >&2
+          exit 1
       - name: Check out CI scripts
         uses: actions/checkout@v4
         with:
@@ -54,10 +64,13 @@ jobs:
           rustup toolchain install 1.98.0 --profile minimal --component rust-src
           xcodebuild -version
           xcrun --sdk iphoneos --show-sdk-version
+      - name: Install native addon compiler dependency
+        if: ${{ inputs.split_payload }}
+        run: brew install glslang
       - name: Verify age recipient
         if: ${{ !inputs.diagnostics_only }}
         env:
-          AGE_RECIPIENT: ${{ inputs.age_recipient }}
+          AGE_RECIPIENT: ${{ inputs.split_payload && secrets.SHENG_SPLIT_AGE_RECIPIENT || inputs.age_recipient }}
         run: |
           if [[ ! "$AGE_RECIPIENT" =~ ^age1(pq1)?[023456789acdefghjklmnpqrstuvwxyz]+$ ]]; then
             echo "Expected an age public recipient beginning with age1" >&2
@@ -87,8 +100,49 @@ jobs:
           python3 QcaBluetooth/tools/prepare-linux.py
           python3 QcomIris/tools/fetch-sources.py
           python3 QcomIris/tools/fetch-sources.py --offline
+      - name: Build split assets from authorized installation metadata
+        if: ${{ inputs.split_payload }}
+        env:
+          SHENG_INSTALLATION_INPUTS: ${{ secrets.SHENG_INSTALLATION_INPUTS }}
+          AGE_RECIPIENT: ${{ secrets.SHENG_SPLIT_AGE_RECIPIENT }}
+        run: |
+          umask 077
+          stage=$(mktemp -d "$RUNNER_TEMP/sheng-split.XXXXXX")
+          trap 'rm -rf -- "$stage"' EXIT
+          export PKG_CONFIG_PATH="$(brew --prefix openssl@3)/lib/pkgconfig"
+          export CCC_OVERRIDE_OPTIONS="# +-fmacro-prefix-map=$GITHUB_WORKSPACE=."
+          # Keep the successful kernel build's path layout for the prelink size budget.
+          if ! python3 -B ci/.github/scripts/split-payload.py --workspace workspace \
+               --out workspace/UniXNU/out --assets "$stage/assets" build-assets > "$stage/build.log" 2>&1; then
+            echo "Split build failed. The runner log was withheld because it can contain installation metadata." >&2
+            exit 1
+          fi
+          unset SHENG_INSTALLATION_INPUTS
+          mkdir -p workspace/split-delivery
+          tar -cf - -C "$stage/assets" kernel.macho kernel.json gpuaddon.bin owner-trust.bundle receipt.json | \
+            age --encrypt --recipient "$AGE_RECIPIENT" --output workspace/split-delivery/sheng-assets.tar.age
+          cd workspace/split-delivery
+          shasum -a 256 sheng-assets.tar.age > SHA256SUMS.txt
+          {
+            printf 'ci_commit=%s\n' "$GITHUB_SHA"
+            printf 'profile=macos-27.3-26C5035r\npage_size=16384\ngpu_backend=native\n'
+            printf 'kernel_prelink=passed\naddon_signatures=verified\nhardware_tested=false\n'
+          } > build-report.txt
+      - name: Upload encrypted split assets
+        if: ${{ success() && inputs.split_payload }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: sheng-cd88dp6-16k-split-assets
+          path: |
+            workspace/split-delivery/sheng-assets.tar.age
+            workspace/split-delivery/SHA256SUMS.txt
+            workspace/split-delivery/build-report.txt
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
       - name: Build kernel
         id: kernel_build
+        if: ${{ !inputs.split_payload }}
         working-directory: workspace/UniXNU
         run: |
           # Keep __FILE__ diagnostics relative instead of embedding the Actions checkout prefix.
@@ -127,7 +181,7 @@ jobs:
           retention-days: 1
           if-no-files-found: error
       - name: Encrypt kernel for the requested recipient
-        if: ${{ success() && !inputs.diagnostics_only }}
+        if: ${{ success() && !inputs.diagnostics_only && !inputs.split_payload }}
         working-directory: workspace/UniXNU
         env:
           AGE_RECIPIENT: ${{ inputs.age_recipient }}
@@ -151,7 +205,7 @@ jobs:
           shasum -a 256 "$kernel" | sed 's/  .*/  kernel.macho/' > encrypted-artifact/SHA256SUMS.txt
           (cd encrypted-artifact && shasum -a 256 kernel.macho.age) >> encrypted-artifact/SHA256SUMS.txt
       - name: Upload encrypted kernel and report
-        if: ${{ success() && !inputs.diagnostics_only }}
+        if: ${{ success() && !inputs.diagnostics_only && !inputs.split_payload }}
         uses: actions/upload-artifact@v4
         with:
           name: sheng-cd88dp6-16k-kernel-encrypted
