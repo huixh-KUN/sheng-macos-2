@@ -18,7 +18,11 @@ for name in ("linux", "freebsd"):
         continue
     directory.mkdir(parents=True)
     git(directory, "init", "--quiet")
-    git(directory, "remote", "add", "origin", source["url"])
+    url = source["url"]
+    if url == "https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git":
+        # The stable maintainer's mirror supports filtered fetches. Keep the locked commit.
+        url = "https://github.com/gregkh/linux.git"
+    git(directory, "remote", "add", "origin", url)
     git(directory, "config", "remote.origin.promisor", "true")
     git(directory, "config", "remote.origin.partialclonefilter", "blob:none")
     git(directory, "sparse-checkout", "init", "--cone")

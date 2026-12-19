@@ -10,12 +10,21 @@ jobs:
   kernel:
     runs-on: macos-26
     timeout-minutes: 180
+    defaults:
+      run:
+        shell: bash
     env:
       DEVELOPER_DIR: /Applications/Xcode_26.6.app/Contents/Developer
       HOMEBREW_NO_AUTO_UPDATE: 1
       UNIXNU_IPSW_JOBS: 16
       GIT_TERMINAL_PROMPT: 0
     steps:
+      - name: Check out CI scripts
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: ci
+          persist-credentials: false
       - name: Check out locked workspace manifest
         uses: actions/checkout@v4
         with:
@@ -48,26 +57,37 @@ jobs:
       - name: Prepare locked Wi-Fi sources
         working-directory: workspace/UniXNU-sheng/drivers/Ath12kWifi
         run: |
-          python3 "$GITHUB_WORKSPACE/.github/scripts/prepare-ath12k-sources.py"
+          test "$(git -C "$GITHUB_WORKSPACE/ci" rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 "$GITHUB_WORKSPACE/ci/.github/scripts/prepare-ath12k-sources.py"
           bash tools/fetch-sources.sh
           bash tools/fetch-sources.sh --check
-      - name: Build and hash kernel
+      - name: Prepare pinned Bluetooth and video sources
+        working-directory: workspace/UniXNU-sheng/drivers
+        run: |
+          python3 QcaBluetooth/tools/prepare-linux.py
+          python3 QcomIris/tools/fetch-sources.py
+          python3 QcomIris/tools/fetch-sources.py --offline
+      - name: Build and record kernel metadata
         working-directory: workspace/UniXNU
         run: |
           ./unixnu defconfig sheng_macos_defconfig -D ../UniXNU-sheng --os macos-27
           ./unixnu build kernel -D ../UniXNU-sheng --os macos-27
           kernel=out/sheng/macos-27.3-26C5035r/sheng_macos/kernel/kernel.macho
           test -s "$kernel"
-          mkdir -p ../artifact
-          cp "$kernel" ../artifact/
-          cp ../manifest/repos-sync.json ../artifact/
-          cd ../artifact
-          shasum -a 256 kernel.macho > SHA256SUMS.txt
-          cat SHA256SUMS.txt
-          file kernel.macho
-      - name: Publish kernel
+          cd ..
+          python3 scripts/sync-workspace.py --verify
+          kernel="UniXNU/$kernel"
+          mkdir -p build-report
+          cp manifest/repos-sync.json build-report/
+          {
+            printf 'ci_commit=%s\n' "$GITHUB_SHA"
+            stat -f 'size_bytes=%z' "$kernel"
+            shasum -a 256 "$kernel"
+            file "$kernel"
+          } | tee build-report/kernel.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish build report
         uses: actions/upload-artifact@v4
         with:
-          name: sheng-cd88dp6-16k-kernel
-          path: workspace/artifact/
+          name: sheng-cd88dp6-16k-build-report
+          path: workspace/build-report/
           if-no-files-found: error
