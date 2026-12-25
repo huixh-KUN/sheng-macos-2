@@ -77,7 +77,7 @@ jobs:
             fi
           }
           CORE_REF=$(resolve_ref "UniXNU/UniXNU" "$INPUT_CORE_REF")
-          NATIVEMETAL_REF=$(resolve_ref "UniXNU/NativeMetal" "")
+          NATIVEMETAL_REF=13fdbead63070f54d7f0a95dfbbac80874fc1c81
           CFG_DIR=$([ "$PAGE_SIZE" = "4k" ] && echo "sheng_macos_4k" || echo "sheng_macos")
           DEFCONFIG=$([ "$PAGE_SIZE" = "4k" ] && echo "sheng_macos_4k_defconfig" || echo "sheng_macos_defconfig")
           {
@@ -110,7 +110,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: UniXNU/uefi-sheng
-          ref: 5ab39e04dc2a06476681588376efde1631f2bb33
+          ref: f8cd5789f33614fabee0901fbb512b050efbaa58
           path: uefi-sheng
           submodules: false
       - uses: actions/setup-python@v5
@@ -135,23 +135,9 @@ jobs:
           DEVELOPER_DIR="$XCODE_DEV" xcodebuild -version
           DEVELOPER_DIR="$XCODE_DEV" xcrun --sdk iphoneos --show-sdk-version
 
-      - name: Restore build inputs
-        id: build-cache
-        uses: actions/cache/restore@v4
-        with:
-          key: sheng-macos27-nativemetal-v2-${{ inputs.page_size }}-${{ runner.os }}-${{ github.run_id }}
-          restore-keys: sheng-macos27-nativemetal-v2-${{ inputs.page_size }}-${{ runner.os }}-
-          path: |
-            UniXNU/out/feeds
-            NativeMetal/target
-            ${{ steps.refs.outputs.work_dir }}/tree/build/native-metal
-            ${{ steps.refs.outputs.work_dir }}/runtime/data.dbr
-            device/drivers/Ath12kWifi/deps
-            device/.cache/firmware
-
       - name: Install build tools
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw glslang
+          brew install age dtc llvm lld cmake mtools ninja bison pkgconf rustup unifdef openssl@3 zstd blacktop/tap/ipsw glslang
           LLVM_PREFIX=$(brew --prefix llvm)
           LLD_PREFIX=$(brew --prefix lld)
           BISON_PREFIX=$(brew --prefix bison)
@@ -183,36 +169,6 @@ jobs:
           fi
           rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
           rustup default "$RUST_CHANNEL"
-
-      - name: Identify kernel SDK cache
-        id: kernel-sdk
-        env:
-          PAGE_SIZE: ${{ inputs.page_size }}
-        run: |
-          python3 - <<'PYTHON'
-          import hashlib, os, subprocess
-          from pathlib import Path
-          version = (
-              subprocess.check_output(['xcodebuild', '-version'])
-              + subprocess.check_output(['xcrun', '--sdk', 'iphoneos', '--show-sdk-version'])
-              + os.environ['PAGE_SIZE'].encode()
-          )
-          key = f"sheng-macos27-kernel-v2-{os.environ['PAGE_SIZE']}-" + hashlib.sha256(version).hexdigest()[:16]
-          with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
-              output.write('key=' + key + '\n')
-          PYTHON
-
-      - name: Restore kernel compile records
-        id: kernel-cache
-        uses: actions/cache/restore@v4
-        with:
-          key: ${{ steps.kernel-sdk.outputs.key }}-${{ github.run_id }}
-          restore-keys: ${{ steps.kernel-sdk.outputs.key }}-
-          path: |
-            ${{ steps.refs.outputs.work_dir }}/xnu-inputs.json
-            ${{ steps.refs.outputs.work_dir }}/tree/.cache/xnu-work
-            ${{ steps.refs.outputs.work_dir }}/tree/.cache/fakeroot
-            ${{ steps.refs.outputs.work_dir }}/tree/build/xnu
 
       - name: Prepare installation
         working-directory: UniXNU
@@ -257,57 +213,47 @@ jobs:
           subprocess.run(['./unixnu', 'build', 'userdata', '--os', 'macos-27', *objects], check=True)
           PY
 
-      - name: Stage device artifacts
+      - name: Check sizes and encrypt installation
         env:
-          BUILD_ROOT_STORAGE: ${{ inputs.root_storage }}
           WORK_DIR: ${{ steps.refs.outputs.work_dir }}
+          RECIPIENT: age1pq15lmnywzh9tkrj3xw5j9qpsm6azdqhrks08499nzntdzft5z899mnvadmcu2ueszz5sep6craqujvz3nn8v8edxf5v9w0d2tt27s6hy5vgz4rq770gdv88jtewmvfrjg555srhpxm39qkchrt3yvvqnlgx87z5se90xyjlz578d9nulvu5ydtv90dtzwav3djsjxqz5p4xct6z5wepf8tw63as4y6qyhuf9p0yr62ck6dn492dmvpwrlfj762zxadag5pkduaptj25cm5r5w2kz82x7zfczmysndv9qw8plkxx8wh69ua6dddumgrc4fyv3n8qulaj7a6lkdnn3vz0nsv22tdwxnt5phh3nz2t67g34nhtw3989zwghr2cmruqe535w46p88tfvxxlnqnmyfs5kr6xpfvpdqqsf02s7gdf3wq72dsn8mfjkej9xmwcaelvw5yrrzn8mwx8744sx9g9gq764jnm5yjqlvet0dhyfwd5xfd7svk57q908ncegs850ts4nrqgurfv4apud5ed3rmqeaxky49cyg3engqxwvnwpspvnpdqk00f0rcu2ftveevrhgwprn4hqweyfkw44mtxg4mqn6ev5se5p3f6x23zlq8qu5tyuy0y6gpy2y6gdyreygynl8q8cwpgv5s6w7q5efszq4vlje5v5eexeh5fpech2rzx0fcskh5yrf7dph623a6lktxrs9ckx4fvr87x5l84q75rv9jzxgg80effwy9kkt5zsnre2u2v9gn2ytznw9szpvrgfwnlaf68uausg5vv6k5wjceq3rka2dgtfzy734kzkmw898uspz4f33s2zznf3k25ezgyw3shvvcz7sqkfns7td89mf2226qykzlra2luy2g8tcvt5n4sj8chvr8vfwd79sqg3k59dvwcwxtdjggpvarv3gqn4ksc27rcg539z9u9janp3pcwsw4ge8rxntvxadqs4rnnuyrz32828zmc7lmwfjvlzqg4e2ysrtuwn3x56ywsa6y4vrc2eepv9mj2g9r8xf20rq59ujxnxf4llzxy3h3javh5ueqmc5hr3fvuy3kvjkyv48tzsn69d5fvpzm7wf6v6yphjpelp7t4d2whquz9rgv3qu6fyzna9fw2fe8zgy35u95f2l3xq7t589fegdftrzkdhc5ertnc9pkumpp82asg8yhsm9tzdsqywn2twy9xz2qn5sec6hukvtdz434q3henxv2cmemrqj8nslcgrmpnfl2tjz0fv3gmc8h44nekvw4tjqa9wcxgtd4ru8nvr4pvdreez59d94cgn35ckdhf3lf0n884gr36pmtscahqmpv2jvftqz0sj6s2advadufcq66tpreg9uhrqhn6quazwx8sk2298c4clsq0k7ptyuwlksk86leksggwsxawwgen2papkex2vl5p8a4dqjy6r8hapm9879p5fyx8ccjr9c6tq4awy7ta92eaa4hhuazvknee322mdm6gu9ftj02qtu08f4x0gpwgge0pfsy5yc3w9uftjxmxsj64qe7fgdrc2cx2cz6j56jgkud8eph8qch7hhntvnu5e6qag4raeyzc6s4n4mer7gd8v4dszp65srpm5yx80trpunsd8246d6cranttrr57s8n5mp6cp307dv92j9pym9tal92rka7qxz5l28f6sufn5ute6fndktmjxa809hnya5y873gk3f58axweqrm4nrh8dddkevej5j3jz80kpex4ga0ehyg0ypvlnah4fs80d3r6xdccu4qr6rgwg94j2da2glerfrvkacdpkakayr69jeud24xv779j6h4ql42sxwjj0maaf3jhflxxprmfuz3ae59zydp08exy9fentyernjs3xp6gl349mfnh0z7hf9uyk5ma7h9lummxwhmjpug47tkwv64d4ad
         run: |
-          mkdir -p artifacts
-          cp "$WORK_DIR"/boot/boot*.img "$WORK_DIR/payload/payload.img" "$WORK_DIR/kernel/kernel.macho" "$WORK_DIR/package.manifest.json" artifacts/
-          [ -f "$WORK_DIR/runtime/data.dbr" ] && cp "$WORK_DIR/runtime/data.dbr" artifacts/
-          if [ "$BUILD_ROOT_STORAGE" = true ] && [ -f "$WORK_DIR/userdata/userdata-root.img" ]; then
-            cp "$WORK_DIR/userdata/userdata-root.json" artifacts/
-            zstd -T0 -3 --sparse "$WORK_DIR/userdata/userdata-root.img" -o artifacts/userdata-root.img.zst
-          fi
-
+          set -euo pipefail
+          mkdir sealed
+          cd "$WORK_DIR"
+          for ram in 8 12 16; do
+            size=$(stat -f %z "boot/boot-${ram}gb.img")
+            echo "Boot $ram GiB $size bytes"
+            test "$size" -le 201326592
+          done
+          python3 - <<'PY'
+          import json, pathlib
+          r=json.loads(pathlib.Path('userdata/userdata-root.json').read_text())
+          assert [w['name'] for w in r['windows']]==['OS','SystemOS','App']
+          assert [o['name'] for o in r['objects']]==['OS.vroot','SystemOS.vroot','App.vroot']
+          assert r['image_bytes'] + 211*2**30 + 4*2**20 <= r['userdata_bytes']
+          print('Root image', r['image_bytes'], r['image_sha256'])
+          PY
+          shasum -a 256 boot/boot-*gb.img payload/payload.img kernel/kernel.macho runtime/data.dbr userdata/userdata-root.img > SHA256SUMS
+          tar -cf - SHA256SUMS boot/boot-*gb.img payload/payload.img kernel/kernel.macho runtime/data.dbr package.manifest.json policies userdata/userdata-root.json | zstd -T0 -3 | age -r "$RECIPIENT" -o "$GITHUB_WORKSPACE/sealed/boot.tar.zst.age"
       - uses: actions/upload-artifact@v4
         with:
-          name: sheng-macos-27-${{ inputs.page_size }}
-          path: artifacts/
+          name: sealed-boot
+          path: sealed/boot.tar.zst.age
           compression-level: 0
           retention-days: 1
-
+          if-no-files-found: error
+      - name: Encrypt root image
+        env:
+          WORK_DIR: ${{ steps.refs.outputs.work_dir }}
+          RECIPIENT: age1pq15lmnywzh9tkrj3xw5j9qpsm6azdqhrks08499nzntdzft5z899mnvadmcu2ueszz5sep6craqujvz3nn8v8edxf5v9w0d2tt27s6hy5vgz4rq770gdv88jtewmvfrjg555srhpxm39qkchrt3yvvqnlgx87z5se90xyjlz578d9nulvu5ydtv90dtzwav3djsjxqz5p4xct6z5wepf8tw63as4y6qyhuf9p0yr62ck6dn492dmvpwrlfj762zxadag5pkduaptj25cm5r5w2kz82x7zfczmysndv9qw8plkxx8wh69ua6dddumgrc4fyv3n8qulaj7a6lkdnn3vz0nsv22tdwxnt5phh3nz2t67g34nhtw3989zwghr2cmruqe535w46p88tfvxxlnqnmyfs5kr6xpfvpdqqsf02s7gdf3wq72dsn8mfjkej9xmwcaelvw5yrrzn8mwx8744sx9g9gq764jnm5yjqlvet0dhyfwd5xfd7svk57q908ncegs850ts4nrqgurfv4apud5ed3rmqeaxky49cyg3engqxwvnwpspvnpdqk00f0rcu2ftveevrhgwprn4hqweyfkw44mtxg4mqn6ev5se5p3f6x23zlq8qu5tyuy0y6gpy2y6gdyreygynl8q8cwpgv5s6w7q5efszq4vlje5v5eexeh5fpech2rzx0fcskh5yrf7dph623a6lktxrs9ckx4fvr87x5l84q75rv9jzxgg80effwy9kkt5zsnre2u2v9gn2ytznw9szpvrgfwnlaf68uausg5vv6k5wjceq3rka2dgtfzy734kzkmw898uspz4f33s2zznf3k25ezgyw3shvvcz7sqkfns7td89mf2226qykzlra2luy2g8tcvt5n4sj8chvr8vfwd79sqg3k59dvwcwxtdjggpvarv3gqn4ksc27rcg539z9u9janp3pcwsw4ge8rxntvxadqs4rnnuyrz32828zmc7lmwfjvlzqg4e2ysrtuwn3x56ywsa6y4vrc2eepv9mj2g9r8xf20rq59ujxnxf4llzxy3h3javh5ueqmc5hr3fvuy3kvjkyv48tzsn69d5fvpzm7wf6v6yphjpelp7t4d2whquz9rgv3qu6fyzna9fw2fe8zgy35u95f2l3xq7t589fegdftrzkdhc5ertnc9pkumpp82asg8yhsm9tzdsqywn2twy9xz2qn5sec6hukvtdz434q3henxv2cmemrqj8nslcgrmpnfl2tjz0fv3gmc8h44nekvw4tjqa9wcxgtd4ru8nvr4pvdreez59d94cgn35ckdhf3lf0n884gr36pmtscahqmpv2jvftqz0sj6s2advadufcq66tpreg9uhrqhn6quazwx8sk2298c4clsq0k7ptyuwlksk86leksggwsxawwgen2papkex2vl5p8a4dqjy6r8hapm9879p5fyx8ccjr9c6tq4awy7ta92eaa4hhuazvknee322mdm6gu9ftj02qtu08f4x0gpwgge0pfsy5yc3w9uftjxmxsj64qe7fgdrc2cx2cz6j56jgkud8eph8qch7hhntvnu5e6qag4raeyzc6s4n4mer7gd8v4dszp65srpm5yx80trpunsd8246d6cranttrr57s8n5mp6cp307dv92j9pym9tal92rka7qxz5l28f6sufn5ute6fndktmjxa809hnya5y873gk3f58axweqrm4nrh8dddkevej5j3jz80kpex4ga0ehyg0ypvlnah4fs80d3r6xdccu4qr6rgwg94j2da2glerfrvkacdpkakayr69jeud24xv779j6h4ql42sxwjj0maaf3jhflxxprmfuz3ae59zydp08exy9fentyernjs3xp6gl349mfnh0z7hf9uyk5ma7h9lummxwhmjpug47tkwv64d4ad
+        run: |
+          set -euo pipefail
+          zstd -T0 -3 -c "$WORK_DIR/userdata/userdata-root.img" | age -r "$RECIPIENT" | split -b 1024m - sealed/root.part-
       - uses: actions/upload-artifact@v4
-        if: failure()
         with:
-          name: build-logs-${{ inputs.page_size }}
-          path: |
-            UniXNU/out/sheng/*/*/logs/*.log
-            UniXNU/out/sheng/*/*/tree/build/native-metal/*.log
-            UniXNU/out/sheng/*/*/tree/build/sheng-source-storage/*.log
-            UniXNU/out/sheng/*/*/tree/build/sheng-source-storage/*.command.json
+          name: sealed-root
+          path: sealed/root.part-*
+          compression-level: 0
           retention-days: 1
-
-      - name: Save build inputs
-        if: always() && steps.build-images.outcome == 'success' && steps.build-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          key: sheng-macos27-nativemetal-v2-${{ inputs.page_size }}-${{ runner.os }}-${{ github.run_id }}
-          path: |
-            UniXNU/out/feeds
-            NativeMetal/target
-            ${{ steps.refs.outputs.work_dir }}/tree/build/native-metal
-            ${{ steps.refs.outputs.work_dir }}/runtime/data.dbr
-            device/drivers/Ath12kWifi/deps
-            device/.cache/firmware
-
-      - name: Save kernel compile records
-        if: always() && steps.build-images.outcome == 'success' && steps.kernel-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@v4
-        with:
-          key: ${{ steps.kernel-sdk.outputs.key }}-${{ github.run_id }}
-          path: |
-            ${{ steps.refs.outputs.work_dir }}/xnu-inputs.json
-            ${{ steps.refs.outputs.work_dir }}/tree/.cache/xnu-work
-            ${{ steps.refs.outputs.work_dir }}/tree/.cache/fakeroot
-            ${{ steps.refs.outputs.work_dir }}/tree/build/xnu
+          if-no-files-found: error
