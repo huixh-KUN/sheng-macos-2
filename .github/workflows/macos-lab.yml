@@ -92,7 +92,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: UniXNU/UniXNU-sheng
-          ref: 57c106525f340cb869d4f6f98501bc7a1fcbc054
+          ref: 5f4c6cc02a9e8c7616d0d56ffba5e57ffb1ca1ae
           path: device
           submodules: recursive
       - name: Check out core sources
