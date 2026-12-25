@@ -91,6 +91,8 @@ jobs:
       - name: Check out device sources
         uses: actions/checkout@v4
         with:
+          repository: UniXNU/UniXNU-sheng
+          ref: 57c106525f340cb869d4f6f98501bc7a1fcbc054
           path: device
           submodules: recursive
       - name: Check out core sources
@@ -170,49 +172,10 @@ jobs:
           rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
           rustup default "$RUST_CHANNEL"
 
-      - name: Prepare installation
-        working-directory: UniXNU
-        env:
-          DEFCONFIG: ${{ steps.refs.outputs.defconfig }}
-          UNIXNU_ROOT: ${{ github.workspace }}/UniXNU
-        run: |
-          ./unixnu defconfig "$DEFCONFIG" -D ../device --os macos-27
-          ./unixnu fetch --os macos-27
-          if [ '${{ inputs.root_storage }}' = true ]; then
-            python3 ../device/scripts/prepare-macos-install.py
-          else
-            python3 ../device/scripts/prepare-macos-install.py --reuse-policies
-          fi
-
-      - name: Build images
-        id: build-images
+      - name: Build official release images
         working-directory: device
         run: |
-          scripts/package.sh \
-            --os macos-27 \
-            --page-size "${{ inputs.page_size }}" \
-            --ram "${{ inputs.ram }}" \
-            --gpu-backend native \
-            --unixnu ../UniXNU \
-            --uefi ../uefi-sheng
-
-      - name: Build root storage
-        if: inputs.root_storage
-        working-directory: UniXNU
-        run: |
-          python3 - <<'PY'
-          import subprocess, sys
-          sys.path.insert(0, 'scripts')
-          from unixnu.cli import parser
-          from unixnu.config import Context
-          ctx = Context(parser().parse_args(['build', 'userdata', '-D', '../device', '--os', 'macos-27']))
-          objects = []
-          for window in ctx.board['userdata']['windows']:
-              name = window['name']
-              objects += ['--object', f'{name}.vroot={ctx.tree}/build/verified-root-{name}/hashes.bin']
-          subprocess.run(['./unixnu', 'build', 'userdata', '--os', 'macos-27', *objects], check=True)
-          PY
-
+          scripts/package.sh --os macos --page-size 16k --ram all --gpu-backend native --unixnu ../UniXNU --uefi ../uefi-sheng --init-data
       - name: Check sizes and encrypt installation
         env:
           WORK_DIR: ${{ steps.refs.outputs.work_dir }}
@@ -226,34 +189,12 @@ jobs:
             echo "Boot $ram GiB $size bytes"
             test "$size" -le 201326592
           done
-          python3 - <<'PY'
-          import json, pathlib
-          r=json.loads(pathlib.Path('userdata/userdata-root.json').read_text())
-          assert [w['name'] for w in r['windows']]==['OS','SystemOS','App']
-          assert [o['name'] for o in r['objects']]==['OS.vroot','SystemOS.vroot','App.vroot']
-          assert r['image_bytes'] + 211*2**30 + 4*2**20 <= r['userdata_bytes']
-          print('Root image', r['image_bytes'], r['image_sha256'])
-          PY
-          shasum -a 256 boot/boot-*gb.img payload/payload.img kernel/kernel.macho runtime/data.dbr userdata/userdata-root.img > SHA256SUMS
-          tar -cf - SHA256SUMS boot/boot-*gb.img payload/payload.img kernel/kernel.macho runtime/data.dbr package.manifest.json policies userdata/userdata-root.json | zstd -T0 -3 | age -r "$RECIPIENT" -o "$GITHUB_WORKSPACE/sealed/boot.tar.zst.age"
+          shasum -a 256 boot/boot-*gb.img payload/payload.img kernel/kernel.macho runtime/data.dbr > SHA256SUMS
+          tar -cf - SHA256SUMS boot/boot-*gb.img payload/payload.img kernel/kernel.macho runtime/data.dbr package.manifest.json | zstd -T0 -3 | age -r "$RECIPIENT" -o "$GITHUB_WORKSPACE/sealed/boot.tar.zst.age"
       - uses: actions/upload-artifact@v4
         with:
           name: sealed-boot
           path: sealed/boot.tar.zst.age
-          compression-level: 0
-          retention-days: 1
-          if-no-files-found: error
-      - name: Encrypt root image
-        env:
-          WORK_DIR: ${{ steps.refs.outputs.work_dir }}
-          RECIPIENT: age1pq15lmnywzh9tkrj3xw5j9qpsm6azdqhrks08499nzntdzft5z899mnvadmcu2ueszz5sep6craqujvz3nn8v8edxf5v9w0d2tt27s6hy5vgz4rq770gdv88jtewmvfrjg555srhpxm39qkchrt3yvvqnlgx87z5se90xyjlz578d9nulvu5ydtv90dtzwav3djsjxqz5p4xct6z5wepf8tw63as4y6qyhuf9p0yr62ck6dn492dmvpwrlfj762zxadag5pkduaptj25cm5r5w2kz82x7zfczmysndv9qw8plkxx8wh69ua6dddumgrc4fyv3n8qulaj7a6lkdnn3vz0nsv22tdwxnt5phh3nz2t67g34nhtw3989zwghr2cmruqe535w46p88tfvxxlnqnmyfs5kr6xpfvpdqqsf02s7gdf3wq72dsn8mfjkej9xmwcaelvw5yrrzn8mwx8744sx9g9gq764jnm5yjqlvet0dhyfwd5xfd7svk57q908ncegs850ts4nrqgurfv4apud5ed3rmqeaxky49cyg3engqxwvnwpspvnpdqk00f0rcu2ftveevrhgwprn4hqweyfkw44mtxg4mqn6ev5se5p3f6x23zlq8qu5tyuy0y6gpy2y6gdyreygynl8q8cwpgv5s6w7q5efszq4vlje5v5eexeh5fpech2rzx0fcskh5yrf7dph623a6lktxrs9ckx4fvr87x5l84q75rv9jzxgg80effwy9kkt5zsnre2u2v9gn2ytznw9szpvrgfwnlaf68uausg5vv6k5wjceq3rka2dgtfzy734kzkmw898uspz4f33s2zznf3k25ezgyw3shvvcz7sqkfns7td89mf2226qykzlra2luy2g8tcvt5n4sj8chvr8vfwd79sqg3k59dvwcwxtdjggpvarv3gqn4ksc27rcg539z9u9janp3pcwsw4ge8rxntvxadqs4rnnuyrz32828zmc7lmwfjvlzqg4e2ysrtuwn3x56ywsa6y4vrc2eepv9mj2g9r8xf20rq59ujxnxf4llzxy3h3javh5ueqmc5hr3fvuy3kvjkyv48tzsn69d5fvpzm7wf6v6yphjpelp7t4d2whquz9rgv3qu6fyzna9fw2fe8zgy35u95f2l3xq7t589fegdftrzkdhc5ertnc9pkumpp82asg8yhsm9tzdsqywn2twy9xz2qn5sec6hukvtdz434q3henxv2cmemrqj8nslcgrmpnfl2tjz0fv3gmc8h44nekvw4tjqa9wcxgtd4ru8nvr4pvdreez59d94cgn35ckdhf3lf0n884gr36pmtscahqmpv2jvftqz0sj6s2advadufcq66tpreg9uhrqhn6quazwx8sk2298c4clsq0k7ptyuwlksk86leksggwsxawwgen2papkex2vl5p8a4dqjy6r8hapm9879p5fyx8ccjr9c6tq4awy7ta92eaa4hhuazvknee322mdm6gu9ftj02qtu08f4x0gpwgge0pfsy5yc3w9uftjxmxsj64qe7fgdrc2cx2cz6j56jgkud8eph8qch7hhntvnu5e6qag4raeyzc6s4n4mer7gd8v4dszp65srpm5yx80trpunsd8246d6cranttrr57s8n5mp6cp307dv92j9pym9tal92rka7qxz5l28f6sufn5ute6fndktmjxa809hnya5y873gk3f58axweqrm4nrh8dddkevej5j3jz80kpex4ga0ehyg0ypvlnah4fs80d3r6xdccu4qr6rgwg94j2da2glerfrvkacdpkakayr69jeud24xv779j6h4ql42sxwjj0maaf3jhflxxprmfuz3ae59zydp08exy9fentyernjs3xp6gl349mfnh0z7hf9uyk5ma7h9lummxwhmjpug47tkwv64d4ad
-        run: |
-          set -euo pipefail
-          zstd -T0 -3 -c "$WORK_DIR/userdata/userdata-root.img" | age -r "$RECIPIENT" | split -b 1024m - sealed/root.part-
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sealed-root
-          path: sealed/root.part-*
           compression-level: 0
           retention-days: 1
           if-no-files-found: error
