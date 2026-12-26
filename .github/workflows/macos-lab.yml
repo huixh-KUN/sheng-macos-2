@@ -1,116 +1,46 @@
 name: sheng macOS lab
-
+run-name: Sheng 12 GB | DPU multilayer 2d1f973 | core e04616c
 on:
   workflow_dispatch:
-    inputs:
-      core_ref:
-        description: UniXNU core branch or commit (empty matches this branch if present, else main)
-        type: string
-        default: ""
-      page_size:
-        description: CPU page size (16k default 16K/4K hybrid; 4k optional)
-        type: choice
-        options: ["16k", "4k"]
-        default: "16k"
-      ram:
-        description: UEFI RAM memory-map target (all builds boot-8gb.img, boot-12gb.img and boot-16gb.img)
-        type: choice
-        options: ["all", "8gb", "12gb", "16gb"]
-        default: "all"
-      root_storage:
-        description: Build the userdata root image
-        type: boolean
-        default: true
-      export_build_inputs:
-        description: Export cached XNU objects and the SDK for a local build
-        type: boolean
-        default: false
-      kernel_cache_key:
-        description: Kernel cache to export
-        type: string
-        default: ""
-
 permissions:
   contents: read
-
-concurrency:
-  group: macos-lab-${{ github.ref }}-${{ inputs.export_build_inputs && 'inputs' || 'images' }}-${{ inputs.page_size }}
-  cancel-in-progress: false
-
 jobs:
-  local-inputs:
-    if: inputs.export_build_inputs
-    uses: ./.github/workflows/export-kernel-cache.yml
-    with:
-      cache_key: ${{ inputs.kernel_cache_key }}
-      config_dir: ${{ inputs.page_size == '4k' && 'sheng_macos_4k' || 'sheng_macos' }}
-
   images:
-    if: ${{ !inputs.export_build_inputs }}
     runs-on: macos-26
     timeout-minutes: 360
     env:
       UNIXNU_IPSW_JOBS: 16
       HOMEBREW_NO_AUTO_UPDATE: 1
-      GITHUB_TOKEN: ${{ github.token }}
-      UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
-      UNIXNU_LAB_PASSWORD: ${{ secrets.UNIXNU_LAB_PASSWORD }}
+      WORK_DIR: UniXNU/out/sheng/macos-27.3-26C5035r/sheng_macos
+      SEED_SHA: 4aa964eb4b3637537bd72475f5f1e172e398fd0dbb37525a0e20728550a17c92
     steps:
-      - name: Resolve refs and build target
-        id: refs
-        env:
-          INPUT_CORE_REF: ${{ inputs.core_ref }}
-          BRANCH_NAME: ${{ github.ref_name }}
-          PAGE_SIZE: ${{ inputs.page_size }}
-        run: |
-          resolve_ref() {
-            local repo="$1"
-            local override="$2"
-            if [ -n "$override" ]; then
-              echo "$override"
-              return
-            fi
-            if [ -n "$BRANCH_NAME" ] && git ls-remote --exit-code --heads "https://github.com/$repo.git" "$BRANCH_NAME" >/dev/null 2>&1; then
-              echo "$BRANCH_NAME"
-            else
-              echo "main"
-            fi
-          }
-          CORE_REF=$(resolve_ref "UniXNU/UniXNU" "$INPUT_CORE_REF")
-          NATIVEMETAL_REF=13fdbead63070f54d7f0a95dfbbac80874fc1c81
-          CFG_DIR=$([ "$PAGE_SIZE" = "4k" ] && echo "sheng_macos_4k" || echo "sheng_macos")
-          DEFCONFIG=$([ "$PAGE_SIZE" = "4k" ] && echo "sheng_macos_4k_defconfig" || echo "sheng_macos_defconfig")
-          {
-            echo "core_ref=$CORE_REF"
-            echo "nativemetal_ref=$NATIVEMETAL_REF"
-            echo "cfg_dir=$CFG_DIR"
-            echo "defconfig=$DEFCONFIG"
-            echo "work_dir=UniXNU/out/sheng/macos-27.3-26C5035r/$CFG_DIR"
-          } >> "$GITHUB_OUTPUT"
-
       - name: Check out device sources
         uses: actions/checkout@v4
         with:
-          repository: UniXNU/UniXNU-sheng
-          ref: 5f4c6cc02a9e8c7616d0d56ffba5e57ffb1ca1ae
+          persist-credentials: false
+          repository: huixh-KUN/UniXNU-sheng
+          ref: 2d1f97356d45e485e13492743919c9f7f599c433
           path: device
           submodules: recursive
       - name: Check out core sources
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: UniXNU/UniXNU
-          ref: ${{ steps.refs.outputs.core_ref }}
+          ref: e04616cbedb60a6f4b6266530638f33b0e5662db
           path: UniXNU
           submodules: recursive
       - name: Check out NativeMetal sources
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: UniXNU/NativeMetal
-          ref: ${{ steps.refs.outputs.nativemetal_ref }}
+          ref: 13fdbead63070f54d7f0a95dfbbac80874fc1c81
           path: NativeMetal
       - name: Check out firmware sources
         uses: actions/checkout@v4
         with:
+          persist-credentials: false
           repository: UniXNU/uefi-sheng
           ref: f8cd5789f33614fabee0901fbb512b050efbaa58
           path: uefi-sheng
@@ -172,19 +102,41 @@ jobs:
           rustup toolchain install "$RUST_CHANNEL" --profile minimal --component rust-src
           rustup default "$RUST_CHANNEL"
 
-      - name: Build official release images
-        working-directory: device
+      - name: Verify display driver and menu
         run: |
-          scripts/package.sh --os macos --page-size 16k --ram all --gpu-backend native --unixnu ../UniXNU --uefi ../uefi-sheng --init-data
+          test "$(git -C UniXNU/drivers/GopFramebuffer rev-parse HEAD)" = 47513c7b172b69175737d939895067008538c45d
+          grep -Fx '"timeout" = 5' device/board.toml
+      - name: Check out encrypted installation seed
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          ref: 159b9b29a7cfe965d4338b150d2595575977142d
+          path: sealed-input
+      - name: Restore and verify original Data seed
+        env:
+          SEED_KEY: ${{ secrets.SHENG_DATA_51748932531_KEY }}
+        run: |
+          set -euo pipefail
+          umask 077
+          mkdir -p "$WORK_DIR/runtime"
+          printf '%s\n' "$SEED_KEY" | age --decrypt -i - -o "$WORK_DIR/runtime/data.dbr" sealed-input/seed.age
+          echo "$SEED_SHA  $WORK_DIR/runtime/data.dbr" | shasum -a 256 -c -
+      - name: Build 12 GB boot with preserved Data
+        working-directory: device
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          UNIXNU_UNIQUE_CHIP_ID: ${{ secrets.UNIXNU_UNIQUE_CHIP_ID }}
+        run: |
+          scripts/package.sh --os macos --page-size 16k --ram 12gb --gpu-backend native --unixnu ../UniXNU --uefi ../uefi-sheng --data-ramdisk "$GITHUB_WORKSPACE/$WORK_DIR/runtime/data.dbr"
       - name: Check sizes and encrypt installation
         env:
-          WORK_DIR: ${{ steps.refs.outputs.work_dir }}
           RECIPIENT: age1pq15lmnywzh9tkrj3xw5j9qpsm6azdqhrks08499nzntdzft5z899mnvadmcu2ueszz5sep6craqujvz3nn8v8edxf5v9w0d2tt27s6hy5vgz4rq770gdv88jtewmvfrjg555srhpxm39qkchrt3yvvqnlgx87z5se90xyjlz578d9nulvu5ydtv90dtzwav3djsjxqz5p4xct6z5wepf8tw63as4y6qyhuf9p0yr62ck6dn492dmvpwrlfj762zxadag5pkduaptj25cm5r5w2kz82x7zfczmysndv9qw8plkxx8wh69ua6dddumgrc4fyv3n8qulaj7a6lkdnn3vz0nsv22tdwxnt5phh3nz2t67g34nhtw3989zwghr2cmruqe535w46p88tfvxxlnqnmyfs5kr6xpfvpdqqsf02s7gdf3wq72dsn8mfjkej9xmwcaelvw5yrrzn8mwx8744sx9g9gq764jnm5yjqlvet0dhyfwd5xfd7svk57q908ncegs850ts4nrqgurfv4apud5ed3rmqeaxky49cyg3engqxwvnwpspvnpdqk00f0rcu2ftveevrhgwprn4hqweyfkw44mtxg4mqn6ev5se5p3f6x23zlq8qu5tyuy0y6gpy2y6gdyreygynl8q8cwpgv5s6w7q5efszq4vlje5v5eexeh5fpech2rzx0fcskh5yrf7dph623a6lktxrs9ckx4fvr87x5l84q75rv9jzxgg80effwy9kkt5zsnre2u2v9gn2ytznw9szpvrgfwnlaf68uausg5vv6k5wjceq3rka2dgtfzy734kzkmw898uspz4f33s2zznf3k25ezgyw3shvvcz7sqkfns7td89mf2226qykzlra2luy2g8tcvt5n4sj8chvr8vfwd79sqg3k59dvwcwxtdjggpvarv3gqn4ksc27rcg539z9u9janp3pcwsw4ge8rxntvxadqs4rnnuyrz32828zmc7lmwfjvlzqg4e2ysrtuwn3x56ywsa6y4vrc2eepv9mj2g9r8xf20rq59ujxnxf4llzxy3h3javh5ueqmc5hr3fvuy3kvjkyv48tzsn69d5fvpzm7wf6v6yphjpelp7t4d2whquz9rgv3qu6fyzna9fw2fe8zgy35u95f2l3xq7t589fegdftrzkdhc5ertnc9pkumpp82asg8yhsm9tzdsqywn2twy9xz2qn5sec6hukvtdz434q3henxv2cmemrqj8nslcgrmpnfl2tjz0fv3gmc8h44nekvw4tjqa9wcxgtd4ru8nvr4pvdreez59d94cgn35ckdhf3lf0n884gr36pmtscahqmpv2jvftqz0sj6s2advadufcq66tpreg9uhrqhn6quazwx8sk2298c4clsq0k7ptyuwlksk86leksggwsxawwgen2papkex2vl5p8a4dqjy6r8hapm9879p5fyx8ccjr9c6tq4awy7ta92eaa4hhuazvknee322mdm6gu9ftj02qtu08f4x0gpwgge0pfsy5yc3w9uftjxmxsj64qe7fgdrc2cx2cz6j56jgkud8eph8qch7hhntvnu5e6qag4raeyzc6s4n4mer7gd8v4dszp65srpm5yx80trpunsd8246d6cranttrr57s8n5mp6cp307dv92j9pym9tal92rka7qxz5l28f6sufn5ute6fndktmjxa809hnya5y873gk3f58axweqrm4nrh8dddkevej5j3jz80kpex4ga0ehyg0ypvlnah4fs80d3r6xdccu4qr6rgwg94j2da2glerfrvkacdpkakayr69jeud24xv779j6h4ql42sxwjj0maaf3jhflxxprmfuz3ae59zydp08exy9fentyernjs3xp6gl349mfnh0z7hf9uyk5ma7h9lummxwhmjpug47tkwv64d4ad
         run: |
           set -euo pipefail
           mkdir sealed
           cd "$WORK_DIR"
-          for ram in 8 12 16; do
+          echo "$SEED_SHA  runtime/data.dbr" | shasum -a 256 -c -
+          for ram in 12; do
             size=$(stat -f %z "boot/boot-${ram}gb.img")
             echo "Boot $ram GiB $size bytes"
             test "$size" -le 201326592
@@ -196,5 +148,5 @@ jobs:
           name: sealed-boot
           path: sealed/boot.tar.zst.age
           compression-level: 0
-          retention-days: 1
+          retention-days: 7
           if-no-files-found: error
